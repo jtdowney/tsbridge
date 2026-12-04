@@ -5,6 +5,18 @@ All notable changes to tsbridge will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.2] - 2026-12-04
+
+### Dependencies
+
+- Bump tailscale.com from 1.102.3 to 1.106.4
+- Bump github.com/prometheus/client_golang from 1.24.1 to 1.25.0
+- Bump github.com/prometheus/client_model from 0.6.2 to 0.6.3
+- Bump github.com/knadh/koanf/v2 from 2.3.6 to 2.4.1
+- Bump golang.org/x/oauth2 from 0.36.0 to 0.38.0
+- Update Go toolchain to 1.27.4
+- Update indirect Go module dependencies (OpenTelemetry 1.43.0 to 1.47.0, golang.org/x/*)
+
 ## [0.15.1] - 2026-08-21
 
 ### Dependencies
@@ -600,6 +612,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release of tsbridge - a lightweight proxy manager built on Tailscale's tsnet library
 
+[0.15.2]: https://github.com/jtdowney/tsbridge/releases/tag/v0.15.2
 [0.15.1]: https://github.com/jtdowney/tsbridge/releases/tag/v0.15.1
 [0.15.0]: https://github.com/jtdowney/tsbridge/releases/tag/v0.15.0
 [0.14.0]: https://github.com/jtdowney/tsbridge/releases/tag/v0.14.0
