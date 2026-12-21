@@ -18,7 +18,7 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/oauth2 v0.38.0
-	tailscale.com v1.106.4
+	tailscale.com v1.106.7
 )
 
 require (
