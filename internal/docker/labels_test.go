@@ -761,6 +761,7 @@ func getDockerParsedTailscaleFields() map[string]bool {
 		"tailscale.state_dir_env":            true,
 		"tailscale.default_tags":             true,
 		"tailscale.control_url":              true,
+		"tailscale.service_host":             true,
 		"tailscale.oauth_preauthorized":      true,
 	}
 }

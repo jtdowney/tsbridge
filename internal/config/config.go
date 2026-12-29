@@ -17,6 +17,7 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+	"tailscale.com/util/dnsname"
 
 	"github.com/jtdowney/tsbridge/internal/errors"
 )
@@ -70,6 +71,7 @@ type Tailscale struct {
 	DefaultTags           []string       `mapstructure:"default_tags"`             // Default tags for services
 	ControlURL            string         `mapstructure:"control_url"`              // Control server URL (e.g., for Headscale)
 	OAuthPreauthorized    *bool          `mapstructure:"oauth_preauthorized"`      // Preauthorize OAuth-generated auth keys (default: true)
+	ServiceHost           string         `mapstructure:"service_host"`             // Hostname of a shared node for Tailscale Services
 }
 
 // Global contains global default settings
@@ -548,6 +550,17 @@ func (c *Config) Validate(provider string) error {
 		return err
 	}
 
+	if c.Tailscale.ServiceHost != "" {
+		if !isValidHostname(c.Tailscale.ServiceHost) {
+			return errors.NewValidationError(fmt.Sprintf("invalid service_host %q", c.Tailscale.ServiceHost))
+		}
+		// The host node is tagged with default_tags, OAuth cannot create it without tags
+		usesOAuth := c.Tailscale.OAuthClientID != "" || c.Tailscale.OAuthClientSecret.Value() != ""
+		if usesOAuth && len(c.Tailscale.DefaultTags) == 0 {
+			return errors.NewValidationError("tailscale.default_tags is required when tailscale.service_host is used with OAuth")
+		}
+	}
+
 	// Validate services - Docker provider allows zero services at startup
 	if len(c.Services) == 0 && provider != "docker" {
 		return errors.NewValidationError("at least one service must be defined in the [[services]] array")
@@ -916,6 +929,21 @@ func (c *Config) validateService(svc *Service) error {
 		}
 	}
 
+	// A Tailscale Service has no node of its own, which funnel needs. Tailscale
+	// sets the identity headers itself, so whois is not needed. The service is
+	// advertised as "svc:<name>", so the name must be a DNS label.
+	if c.Tailscale.ServiceHost != "" {
+		if svc.FunnelEnabled != nil && *svc.FunnelEnabled {
+			return errors.NewValidationError("funnel_enabled is not supported when tailscale.service_host is set")
+		}
+		if svc.WhoisEnabled != nil && *svc.WhoisEnabled {
+			return errors.NewValidationError("whois_enabled is not needed with tailscale.service_host: Tailscale sets the Tailscale-User-* headers")
+		}
+		if err := dnsname.ValidLabel(svc.Name); err != nil {
+			return errors.WrapValidation(err, "service name must be a DNS label when tailscale.service_host is set")
+		}
+	}
+
 	// Validate tags when using OAuth
 	if c.Tailscale.OAuthClientID != "" || c.Tailscale.OAuthClientSecret.Value() != "" {
 		if len(svc.Tags) == 0 {
@@ -963,6 +991,9 @@ func (t Tailscale) String() string {
 
 	// Control URL (not sensitive)
 	fmt.Fprintf(&b, "  ControlURL: %s\n", t.ControlURL)
+
+	// Service Host (not sensitive)
+	fmt.Fprintf(&b, "  ServiceHost: %s\n", t.ServiceHost)
 
 	return b.String()
 }

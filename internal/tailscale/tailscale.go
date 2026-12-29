@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/jtdowney/tsbridge/internal/config"
 	tserrors "github.com/jtdowney/tsbridge/internal/errors"
 	tsnetpkg "github.com/jtdowney/tsbridge/internal/tsnet"
+	"tailscale.com/tsnet"
 )
 
 const (
@@ -32,6 +34,9 @@ type Server struct {
 	config config.Tailscale
 	// serviceServers holds the tsnet.Server instance for each service
 	serviceServers map[string]tsnetpkg.TSNetServer
+	// host is the one shared node used when config.ServiceHost is set.
+	// It advertises every service as a Tailscale Service.
+	host tsnetpkg.TSNetServer
 	// serverFactory creates new TSNetServer instances
 	serverFactory tsnetpkg.TSNetServerFactory
 	// mu protects serviceServers map
@@ -70,6 +75,10 @@ func (s *Server) Listen(svc config.Service, tlsMode string, funnelEnabled bool) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.config.ServiceHost != "" {
+		return s.listenSvc(svc, tlsMode)
+	}
+
 	listenStart := time.Now()
 	slog.Debug("starting listener creation for service",
 		"service", svc.Name,
@@ -79,6 +88,31 @@ func (s *Server) Listen(svc config.Service, tlsMode string, funnelEnabled bool) 
 		"tags", svc.Tags,
 	)
 
+	serviceServer, err := s.startNode(svc)
+	if err != nil {
+		return nil, err
+	}
+
+	// Store the service server for later operations
+	s.serviceServers[svc.Name] = serviceServer
+
+	// Create the appropriate listener (funnel, TLS, or plain)
+	listener, err := s.createServiceListener(serviceServer, svc, tlsMode, funnelEnabled, listenStart)
+	if err != nil {
+		slog.Debug("listener creation failed", "service", svc.Name, "error", err)
+		delete(s.serviceServers, svc.Name)
+		if closeErr := serviceServer.Close(); closeErr != nil {
+			slog.Debug("failed to close server after listener failure", "service", svc.Name, "error", closeErr)
+		}
+		return nil, err
+	}
+	slog.Debug("listener created successfully", "service", svc.Name, "total_duration", time.Since(listenStart))
+
+	return listener, nil
+}
+
+// startNode creates a tsnet server named after svc and connects it to the tailnet.
+func (s *Server) startNode(svc config.Service) (tsnetpkg.TSNetServer, error) {
 	serviceServer := s.serverFactory(svc.Name)
 	serviceServer.SetHostname(svc.Name)
 	serviceServer.SetEphemeral(svc.Ephemeral)
@@ -103,35 +137,71 @@ func (s *Server) Listen(svc config.Service, tlsMode string, funnelEnabled bool) 
 		return nil, err
 	}
 
-	// Store the service server for later operations
-	s.serviceServers[svc.Name] = serviceServer
-
-	// Start the service server before listening
 	startupTimeout := config.DefaultStartupTimeout
 	if svc.StartupTimeout != nil {
 		startupTimeout = *svc.StartupTimeout
 	}
 	if err := s.startServerWithTimeout(serviceServer, svc.Name, startupTimeout); err != nil {
-		delete(s.serviceServers, svc.Name)
 		if closeErr := serviceServer.Close(); closeErr != nil {
 			slog.Debug("failed to close server after start failure", "service", svc.Name, "error", closeErr)
 		}
 		return nil, err
 	}
 
-	// Create the appropriate listener (funnel, TLS, or plain)
-	listener, err := s.createServiceListener(serviceServer, svc, tlsMode, funnelEnabled, listenStart)
+	return serviceServer, nil
+}
+
+// listenSvc advertises svc as the Tailscale Service "svc:<name>" on the
+// shared host node. The host node is started on first use.
+func (s *Server) listenSvc(svc config.Service, tlsMode string) (net.Listener, error) {
+	mode, err := s.serviceMode(svc, tlsMode)
 	if err != nil {
-		slog.Debug("listener creation failed", "service", svc.Name, "error", err)
-		delete(s.serviceServers, svc.Name)
-		if closeErr := serviceServer.Close(); closeErr != nil {
-			slog.Debug("failed to close server after listener failure", "service", svc.Name, "error", closeErr)
-		}
 		return nil, err
 	}
-	slog.Debug("listener created successfully", "service", svc.Name, "total_duration", time.Since(listenStart))
+
+	if s.host == nil {
+		host, err := s.startNode(config.Service{
+			Name:           s.config.ServiceHost,
+			Tags:           s.config.DefaultTags,
+			StartupTimeout: svc.StartupTimeout,
+		})
+		if err != nil {
+			return nil, err
+		}
+		s.host = host
+		slog.Info("started service host", "host", s.config.ServiceHost)
+	}
+
+	name := "svc:" + svc.Name
+	listener, err := s.host.ListenSvc(name, mode)
+	if err != nil {
+		return nil, tserrors.WrapResource(err, fmt.Sprintf("advertising Tailscale Service %q", name))
+	}
+	slog.Debug("advertising Tailscale Service", "service", name, "host", s.config.ServiceHost, "port", mode.Port, "https", mode.HTTPS)
 
 	return listener, nil
+}
+
+// serviceMode maps the TLS mode and listen address of svc to a Tailscale Service mode.
+func (s *Server) serviceMode(svc config.Service, tlsMode string) (tsnet.ServiceModeHTTP, error) {
+	if tlsMode != config.TLSModeAuto && tlsMode != config.TLSModeOff {
+		return tsnet.ServiceModeHTTP{}, tserrors.NewValidationError(fmt.Sprintf("invalid TLS mode: %q", tlsMode))
+	}
+
+	listenAddr := s.determineListenAddr(svc, tlsMode)
+	_, portStr, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return tsnet.ServiceModeHTTP{}, tserrors.WrapValidation(err, fmt.Sprintf("invalid listen address %q", listenAddr))
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil {
+		return tsnet.ServiceModeHTTP{}, tserrors.WrapValidation(err, fmt.Sprintf("invalid listen port %q", portStr))
+	}
+
+	return tsnet.ServiceModeHTTP{
+		Port:  uint16(port),
+		HTTPS: tlsMode == config.TLSModeAuto,
+	}, nil
 }
 
 // resolveBaseStateDir determines the base state directory and its source.
@@ -360,6 +430,11 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	servers := s.serviceServers
 	s.serviceServers = make(map[string]tsnetpkg.TSNetServer)
+	if s.host != nil {
+		// Close the shared host together with the per-service nodes
+		servers[s.config.ServiceHost] = s.host
+		s.host = nil
+	}
 	s.mu.Unlock()
 
 	var closeErrors []error

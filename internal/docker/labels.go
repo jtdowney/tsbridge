@@ -160,6 +160,7 @@ func (p *Provider) parseGlobalConfig(container *container.Summary, cfg *config.C
 		StateDirEnv:           parser.getString("tailscale.state_dir_env"),
 		DefaultTags:           parser.getStringSlice("tailscale.default_tags", ","),
 		ControlURL:            parser.getString("tailscale.control_url"),
+		ServiceHost:           parser.getString("tailscale.service_host"),
 		OAuthPreauthorized:    parser.getBool("tailscale.oauth_preauthorized"),
 	}
 
