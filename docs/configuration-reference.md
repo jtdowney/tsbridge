@@ -76,6 +76,22 @@ control_url = "https://headscale.example.com"
 oauth_preauthorized = false
 ```
 
+### Tailscale Services
+
+By default each service is its own node. Use `service_host` to run one shared node that advertises each service as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) named `svc:<name>`.
+
+```toml
+# Hostname of the shared node
+service_host = "tsbridge"
+default_tags = ["tag:tsbridge"]
+```
+
+- The host node is tagged with `default_tags`.
+- Define each service in the admin console with its port: 443 for `tls_mode = "auto"`, 80 for `"off"`, or the port from `listen_addr`.
+- Approve the host for each service, by hand or with `autoApprovers.services`.
+- Backends get `Tailscale-User-Login`, `Tailscale-User-Name` and `Tailscale-User-Profile-Pic` from Tailscale.
+- Add `127.0.0.1` to `trusted_proxies` to keep the client address in `X-Forwarded-For`.
+
 ### Tag Ownership and OAuth Security
 
 tsbridge supports Tailscale's tag ownership model for enhanced security. This allows an OAuth client with a parent tag to manage multiple service tags through a permission hierarchy.

@@ -117,6 +117,7 @@ Place Tailscale and global labels on the container running tsbridge. Comma-separ
 | `tsbridge.tailscale.state_dir_env` | none | Environment variable containing the state directory |
 | `tsbridge.tailscale.default_tags` | none | Comma-separated service tags |
 | `tsbridge.tailscale.control_url` | Tailscale | Alternate control server URL, such as Headscale |
+| `tsbridge.tailscale.service_host` | none | Hostname of a shared node for Tailscale Services |
 | `tsbridge.tailscale.oauth_preauthorized` | `true` | Preauthorize OAuth-generated auth keys |
 
 Provide either OAuth credentials or an auth key. OAuth services also require tags from `default_tags` or a service label.

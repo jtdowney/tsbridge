@@ -27,6 +27,10 @@ type TSNetServer interface {
 	// ListenFunnel creates a listener for serving on Tailscale Funnel.
 	ListenFunnel(network, addr string) (net.Listener, error)
 
+	// ListenSvc advertises this node as a host of the named Tailscale
+	// Service (e.g. "svc:my-app") and returns a listener for it.
+	ListenSvc(name string, mode tsnet.ServiceMode) (net.Listener, error)
+
 	// Close shuts down the server.
 	Close() error
 
@@ -119,6 +123,20 @@ func (s *RealTSNetServer) ListenFunnel(network, addr string) (net.Listener, erro
 	return s.listenWithLog("ListenFunnel", network, addr, func(network, addr string) (net.Listener, error) {
 		return s.Server.ListenFunnel(network, addr)
 	})
+}
+
+// ListenSvc implements TSNetServer.
+func (s *RealTSNetServer) ListenSvc(name string, mode tsnet.ServiceMode) (net.Listener, error) {
+	slog.Debug("tsnet ListenService() called", "hostname", s.Hostname, "service", name)
+
+	listener, err := s.Server.ListenService(name, mode)
+	if err != nil {
+		slog.Debug("tsnet ListenService() failed", "hostname", s.Hostname, "service", name, "error", err)
+		return nil, err
+	}
+
+	slog.Debug("tsnet ListenService() succeeded", "hostname", s.Hostname, "service", name, "fqdn", listener.FQDN)
+	return listener, nil
 }
 
 // Close implements TSNetServer.
@@ -214,9 +232,11 @@ type MockTSNetServer struct {
 	ListenFunc       func(network, addr string) (net.Listener, error)
 	ListenTLSFunc    func(network, addr string) (net.Listener, error)
 	ListenFunnelFunc func(network, addr string) (net.Listener, error)
-	CloseFunc        func() error
-	UpFunc           func(ctx context.Context) (*ipnstate.Status, error)
-	LocalClientFunc  func() (LocalClient, error)
+	// ListenSvcFunc is optional, a mock listener is returned when it is nil.
+	ListenSvcFunc   func(name string, mode tsnet.ServiceMode) (net.Listener, error)
+	CloseFunc       func() error
+	UpFunc          func(ctx context.Context) (*ipnstate.Status, error)
+	LocalClientFunc func() (LocalClient, error)
 }
 
 // NewMockTSNetServer creates a new MockTSNetServer instance.
@@ -292,6 +312,14 @@ func (m *MockTSNetServer) ListenFunnel(network, addr string) (net.Listener, erro
 		return m.ListenFunnelFunc(network, addr)
 	}
 	return &mockListener{addr: addr}, nil
+}
+
+// ListenSvc implements TSNetServer.
+func (m *MockTSNetServer) ListenSvc(name string, mode tsnet.ServiceMode) (net.Listener, error) {
+	if m.ListenSvcFunc != nil {
+		return m.ListenSvcFunc(name, mode)
+	}
+	return &mockListener{addr: name}, nil
 }
 
 // Close implements TSNetServer.
